@@ -1,0 +1,392 @@
+-- Sirius-style Rayfield UI Library (Original implementation inspired by Sirius Rayfield)
+-- File: SiriusRayfield_StyleUILib.lua
+-- Usage: local UI = require(path_to_this_module)
+--        local win = UI:CreateWindow("My UI")
+--        local tab = win:CreateTab("Main")
+--        local sec = tab:CreateSection("General")
+--        sec:AddButton("Click me", function() print("clicked") end)
+--
+-- NOTE: This is an original implementation *inspired* by the visual language of Rayfield/Sirius.
+-- It is written for Roblox (Luau). Drop into ServerStorage or ReplicatedStorage and require from a LocalScript in StarterPlayerScripts.
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local UI = {}
+UI.__index = UI
+
+-- Default theme (changeable per window)
+local DefaultTheme = {
+    Accent = Color3.fromRGB(99, 132, 255),
+    Background = Color3.fromRGB(21, 24, 32),
+    Panel = Color3.fromRGB(28, 31, 40),
+    Stroke = Color3.fromRGB(17, 18, 22),
+    Text = Color3.fromRGB(235, 239, 244),
+}
+
+-- Utility helpers
+local function new(class, props)
+    local obj = Instance.new(class)
+    if props then
+        for k, v in pairs(props) do
+            if k == "Parent" then
+                obj.Parent = v
+            else
+                obj[k] = v
+            end
+        end
+    end
+    return obj
+end
+
+local function tween(instance, props, info)
+    info = info or TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local tw = TweenService:Create(instance, info, props)
+    tw:Play()
+    return tw
+end
+
+local function makeUICorner(parent, radius)
+    local c = new("UICorner", {Parent = parent, CornerRadius = UDim.new(0, radius or 8)})
+    return c
+end
+
+-- Draggable helper
+local function makeDraggable(frame, handle)
+    handle = handle or frame
+    local dragging = false
+    local dragInput, dragStart, startPos
+
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    handle.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+-- Create a basic window container
+function UI:CreateWindow(title, options)
+    options = options or {}
+    local theme = options.Theme or DefaultTheme
+    local size = options.Size or UDim2.new(0, 820, 0, 520)
+
+    local screenGui = new("ScreenGui", {Parent = options.Parent or game.Players.LocalPlayer:WaitForChild("PlayerGui"), ResetOnSpawn = false})
+    local main = new("Frame", {Parent = screenGui, Size = size, Position = options.Position or UDim2.new(0.5, -size.X.Offset/2, 0.5, -size.Y.Offset/2), BackgroundColor3 = theme.Background})
+    makeUICorner(main, 14)
+
+    -- Outer stroke
+    local stroke = new("UIStroke", {Parent = main, Color = theme.Stroke, Thickness = 1})
+
+    -- Top bar
+    local top = new("Frame", {Parent = main, Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1})
+    local titleLabel = new("TextLabel", {Parent = top, Size = UDim2.new(1, -24, 1, 0), Position = UDim2.new(0, 12, 0, 0), BackgroundTransparency = 1, Text = title or "Window", TextColor3 = theme.Text, Font = Enum.Font.GothamSemibold, TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left})
+
+    -- Draggable
+    makeDraggable(main, top)
+
+    -- Left nav
+    local navPanel = new("Frame", {Parent = main, Size = UDim2.new(0, 160, 1, -48), Position = UDim2.new(0, 0, 0, 48), BackgroundColor3 = theme.Panel})
+    makeUICorner(navPanel, 12)
+    local navLayout = new("UIListLayout", {Parent = navPanel, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
+    navLayout.Padding = UDim.new(0, 8)
+    navLayout.FillDirection = Enum.FillDirection.Vertical
+    navLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+    -- Right content container
+    local contentPanel = new("Frame", {Parent = main, Size = UDim2.new(1, -172, 1, -56), Position = UDim2.new(0, 172, 0, 48), BackgroundColor3 = theme.Background})
+    makeUICorner(contentPanel, 10)
+
+    -- Tabs holder
+    local tabs = {}
+    local activeTab = nil
+
+    local function setActive(tabName)
+        if activeTab == tabName then return end
+        activeTab = tabName
+        for name, data in pairs(tabs) do
+            if name == tabName then
+                data.Button.BackgroundTransparency = 0
+                data.Content.Visible = true
+                tween(data.Button, {BackgroundTransparency = 0}, TweenInfo.new(0.18))
+            else
+                data.Button.BackgroundTransparency = 0.8
+                data.Content.Visible = false
+                tween(data.Button, {BackgroundTransparency = 0.8}, TweenInfo.new(0.18))
+            end
+        end
+    end
+
+    local windowObj = {
+        ScreenGui = screenGui,
+        Main = main,
+        NavPanel = navPanel,
+        ContentPanel = contentPanel,
+        Theme = theme,
+        Tabs = tabs,
+        SetTheme = function(self, newTheme)
+            self.Theme = newTheme
+            main.BackgroundColor3 = newTheme.Background
+            navPanel.BackgroundColor3 = newTheme.Panel
+            contentPanel.BackgroundColor3 = newTheme.Background
+            titleLabel.TextColor3 = newTheme.Text
+            stroke.Color = newTheme.Stroke
+            for _, t in pairs(self.Tabs) do
+                t.Button.TextColor3 = newTheme.Text
+                for _, child in pairs(t.Content:GetChildren()) do
+                    if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
+                        child.TextColor3 = newTheme.Text
+                    end
+                end
+            end
+        end,
+    }
+    setmetatable(windowObj, {__index = UI})
+
+    -- Tab creation
+    function windowObj:CreateTab(tabName)
+        local btn = new("TextButton", {Parent = navPanel, Size = UDim2.new(1, -12, 0, 42), BackgroundColor3 = Color3.fromRGB(255,255,255), BackgroundTransparency = 0.8, AutoButtonColor = false, Text = tabName, TextColor3 = self.Theme.Text, Font = Enum.Font.GothamBold, TextSize = 14})
+        makeUICorner(btn, 8)
+
+        local content = new("ScrollingFrame", {Parent = contentPanel, Size = UDim2.new(1, -16, 1, -16), Position = UDim2.new(0, 8, 0, 8), BackgroundTransparency = 1, CanvasSize = UDim2.new(0,0), ScrollBarThickness = 6})
+        local contentLayout = new("UIListLayout", {Parent = content, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder})
+        contentLayout.Padding = UDim.new(0, 12)
+        content.TopImage = "rbxasset://textures/ui/Scroll/slider-middle.png"
+
+        content.Visible = false
+
+        local tab = {
+            Name = tabName,
+            Button = btn,
+            Content = content,
+            Sections = {},
+        }
+
+        btn.MouseButton1Click:Connect(function()
+            setActive(tabName)
+        end)
+
+        -- Section creator inside tab
+        function tab:CreateSection(sectionName)
+            local secFrame = new("Frame", {Parent = content, Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = self.Parent.Theme.Panel, BorderSizePixel = 0})
+            makeUICorner(secFrame, 10)
+            local secPadding = new("UIPadding", {Parent = secFrame, PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)})
+
+            local header = new("TextLabel", {Parent = secFrame, Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = sectionName, Font = Enum.Font.GothamBold, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left})
+
+            local itemsFrame = new("Frame", {Parent = secFrame, Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1})
+            local itemsLayout = new("UIListLayout", {Parent = itemsFrame, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder})
+
+            -- Helper to refresh canvas size
+            local function refreshSize()
+                local total = header.Size.Y.Offset + itemsLayout.AbsoluteContentSize.Y + 24
+                secFrame.Size = UDim2.new(1, 0, 0, total)
+                content.CanvasSize = UDim2.new(0, 0, 0, contentLayout.AbsoluteContentSize.Y + 24)
+            end
+
+            itemsLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshSize)
+            refreshSize()
+
+            local section = {
+                Name = sectionName,
+                Frame = secFrame,
+                Items = {},
+            }
+
+            -- Add controls
+            function section:AddButton(text, callback)
+                local b = new("TextButton", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = self.Parent.Parent.Theme.Panel, Text = text, Font = Enum.Font.Gotham, TextSize = 14})
+                makeUICorner(b, 8)
+                b.MouseButton1Click:Connect(function()
+                    if callback then pcall(callback) end
+                    tween(b, {BackgroundColor3 = self.Parent.Parent.Theme.Accent}, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out))
+                    delay(0.12, function() tween(b, {BackgroundColor3 = self.Parent.Parent.Theme.Panel}, TweenInfo.new(0.18)) end)
+                end)
+                table.insert(self.Items, b)
+                return b
+            end
+
+            function section:AddLabel(text)
+                local lbl = new("TextLabel", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Text = text, Font = Enum.Font.Gotham, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left})
+                table.insert(self.Items, lbl)
+                return lbl
+            end
+
+            function section:AddToggle(text, default, callback)
+                local holder = new("Frame", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1})
+                local label = new("TextLabel", {Parent = holder, Size = UDim2.new(1, -56, 1, 0), BackgroundTransparency = 1, Text = text, Font = Enum.Font.Gotham, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left})
+                local toggle = new("TextButton", {Parent = holder, Size = UDim2.new(0, 46, 0, 24), Position = UDim2.new(1, -52, 0.5, -12), BackgroundColor3 = Color3.fromRGB(36, 39, 50), Text = "", AutoButtonColor = false})
+                makeUICorner(toggle, 12)
+                local knob = new("Frame", {Parent = toggle, Size = UDim2.new(0, 20, 0, 20), Position = UDim2.new(default and 1 or 0, -20, 0.5, -10), BackgroundColor3 = default and self.Parent.Parent.Theme.Accent or Color3.fromRGB(70,70,80)})
+                makeUICorner(knob, 10)
+
+                local state = default and true or false
+                local function setState(v)
+                    state = v
+                    if state then
+                        tween(knob, {Position = UDim2.new(1, -20, 0.5, -10)}, TweenInfo.new(0.16))
+                        tween(knob, {BackgroundColor3 = section.Frame.Parent.Parent.Theme.Accent}, TweenInfo.new(0.16))
+                    else
+                        tween(knob, {Position = UDim2.new(0, 0, 0.5, -10)}, TweenInfo.new(0.16))
+                        tween(knob, {BackgroundColor3 = Color3.fromRGB(70,70,80)}, TweenInfo.new(0.16))
+                    end
+                    if callback then pcall(callback, state) end
+                end
+
+                toggle.MouseButton1Click:Connect(function()
+                    setState(not state)
+                end)
+
+                table.insert(self.Items, holder)
+                setState(state)
+                return {Holder = holder, Get = function() return state end, Set = setState}
+            end
+
+            function section:AddSlider(text, min, max, default, callback)
+                local holder = new("Frame", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1})
+                local label = new("TextLabel", {Parent = holder, Size = UDim2.new(1, -8, 0, 18), BackgroundTransparency = 1, Text = text, Font = Enum.Font.Gotham, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left})
+                local sliderBg = new("Frame", {Parent = holder, Size = UDim2.new(1, -8, 0, 12), Position = UDim2.new(0, 4, 0, 24), BackgroundColor3 = Color3.fromRGB(40, 44, 56)})
+                makeUICorner(sliderBg, 8)
+                local fill = new("Frame", {Parent = sliderBg, Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = self.Parent.Theme.Accent})
+                makeUICorner(fill, 8)
+
+                local value = default or min
+                local function updateFromX(x)
+                    local relative = math.clamp((x - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
+                    value = min + (max - min) * relative
+                    fill.Size = UDim2.new(relative, 0, 1, 0)
+                    if callback then pcall(callback, value) end
+                end
+
+                sliderBg.InputBegan:Connect(function(input)
+                    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                        updateFromX(input.Position.X)
+                        local conn
+                        conn = UserInputService.InputChanged:Connect(function(i)
+                            if i.UserInputType == Enum.UserInputType.MouseMovement then
+                                updateFromX(i.Position.X)
+                            end
+                        end)
+                        local upConn
+                        upConn = UserInputService.InputEnded:Connect(function(i)
+                            if i.UserInputType == Enum.UserInputType.MouseButton1 then
+                                conn:Disconnect()
+                                upConn:Disconnect()
+                            end
+                        end)
+                    end
+                end)
+
+                -- initialize
+                local initial = math.clamp((value - min) / (max - min), 0, 1)
+                fill.Size = UDim2.new(initial, 0, 1, 0)
+
+                table.insert(self.Items, holder)
+                return {Holder = holder, Get = function() return value end, Set = function(v) value = math.clamp(v, min, max); local r = (value - min) / (max - min); fill.Size = UDim2.new(r, 0, 1, 0); if callback then pcall(callback, value) end end}
+            end
+
+            function section:AddDropdown(text, items, callback)
+                local holder = new("Frame", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1})
+                local label = new("TextLabel", {Parent = holder, Size = UDim2.new(1, -24, 1, 0), BackgroundTransparency = 1, Text = text, Font = Enum.Font.Gotham, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left})
+                local dropBtn = new("TextButton", {Parent = holder, Size = UDim2.new(0, 120, 0, 26), Position = UDim2.new(1, -124, 0.5, -13), BackgroundColor3 = Color3.fromRGB(36,39,50), Text = "Select", AutoButtonColor = false})
+                makeUICorner(dropBtn, 8)
+
+                local menu = new("Frame", {Parent = content, Size = UDim2.new(0, 220, 0, 0), Visible = false, BackgroundColor3 = self.Parent.Theme.Panel})
+                local menuLayout = new("UIListLayout", {Parent = menu, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder})
+                makeUICorner(menu, 8)
+
+                local selected = nil
+                local function populate()
+                    for i,v in ipairs(menu:GetChildren()) do if v:IsA("TextButton") then v:Destroy() end end
+                    for i, val in ipairs(items) do
+                        local it = new("TextButton", {Parent = menu, Size = UDim2.new(1, -8, 0, 28), BackgroundTransparency = 0, BackgroundColor3 = self.Parent.Theme.Panel, Text = val, Font = Enum.Font.Gotham, TextSize = 13})
+                        makeUICorner(it, 6)
+                        it.MouseButton1Click:Connect(function()
+                            selected = val
+                            dropBtn.Text = val
+                            menu.Visible = false
+                            if callback then pcall(callback, val) end
+                        end)
+                    end
+                    menu.Size = UDim2.new(0, 220, 0, menuLayout.AbsoluteContentSize.Y + 8)
+                end
+
+                dropBtn.MouseButton1Click:Connect(function()
+                    menu.Position = UDim2.new(0, 172 + 8, 0, math.clamp(holder.AbsolutePosition.Y - 8, 48, content.AbsoluteSize.Y - 16))
+                    menu.Parent = content
+                    menu.Visible = not menu.Visible
+                    populate()
+                end)
+
+                table.insert(self.Items, holder)
+                return {Holder = holder, Get = function() return selected end, Set = function(v) selected = v; dropBtn.Text = v; if callback then pcall(callback, v) end end}
+            end
+
+            function section:AddTextbox(placeholder, callback)
+                local tb = new("TextBox", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = Color3.fromRGB(36,39,50), Text = "", PlaceholderText = placeholder or "...", Font = Enum.Font.Gotham, TextSize = 14})
+                makeUICorner(tb, 8)
+                tb.FocusLost:Connect(function(enter)
+                    if enter and callback then pcall(callback, tb.Text) end
+                end)
+                table.insert(self.Items, tb)
+                return tb
+            end
+
+            function section:AddKeybind(text, defaultKey, callback)
+                local holder = new("Frame", {Parent = itemsFrame, Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1})
+                local label = new("TextLabel", {Parent = holder, Size = UDim2.new(1, -120, 1, 0), BackgroundTransparency = 1, Text = text, Font = Enum.Font.Gotham, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left})
+                local keyBtn = new("TextButton", {Parent = holder, Size = UDim2.new(0, 100, 0, 26), Position = UDim2.new(1, -104, 0.5, -13), BackgroundColor3 = Color3.fromRGB(36,39,50), Text = tostring(defaultKey or "None"), AutoButtonColor = false})
+                makeUICorner(keyBtn, 8)
+
+                local listening = false
+                keyBtn.MouseButton1Click:Connect(function()
+                    keyBtn.Text = "..."
+                    listening = true
+                end)
+
+                local conn
+                conn = UserInputService.InputBegan:Connect(function(input, gp)
+                    if listening and input.UserInputType == Enum.UserInputType.Keyboard then
+                        local keyName = tostring(input.KeyCode):gsub("Enum.KeyCode.", "")
+                        keyBtn.Text = keyName
+                        listening = false
+                        if callback then pcall(callback, keyName) end
+                    end
+                end)
+
+                table.insert(self.Items, holder)
+                return {Holder = holder, Set = function(k) keyBtn.Text = k end}
+            end
+
+            table.insert(self.Sections, section)
+            return section
+        end
+
+        self.Tabs[tabName] = tab
+        return tab
+    end
+
+    return windowObj
+end
+
+return UI
